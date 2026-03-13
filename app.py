@@ -111,9 +111,14 @@ def main():
         # 自动清理选项
         auto_clean = st.checkbox("开始前自动清空输出目录", value=True)
         
+        # 初始化结果标志
+        if 'results_ready' not in st.session_state:
+            st.session_state.results_ready = False
+        
         if st.button("开始处理", type="primary", disabled=st.session_state.processing):
             st.session_state.processing = True
             st.session_state.logs = []  # 清空日志
+            st.session_state.results_ready = False # 重置结果
             
             # 创建进度条
             progress_bar = st.progress(0)
@@ -126,63 +131,82 @@ def main():
             if not os.path.exists(output_dir):
                 os.makedirs(output_dir)
             
-            # 运行异步任务
-            asyncio.run(process_files(
-                uploaded_files, 
-                encoding_option, 
-                voice_id, 
-                rate_str, 
-                volume_str,
-                enable_split,
-                lines_per_file,
-                output_name_template,
-                embed_lyrics,
-                progress_bar,
-                status_text,
-                output_dir,
-                interval_ms,
-                auto_clean
-            ))
-            
-            st.session_state.processing = False
-            st.success("所有任务处理完成！请查看 output 目录。")
-            
-            # 显示下载按钮（打包下载或单独下载）
-            st.subheader("生成文件列表")
-            
-            # 打包下载
-            import zipfile
-            zip_filename = "output.zip"
-            zip_path = os.path.join(output_dir, zip_filename)
             try:
-                with zipfile.ZipFile(zip_path, 'w') as zipf:
-                    for root, dirs, files in os.walk(output_dir):
-                        for file in files:
-                            if file != zip_filename:
-                                zipf.write(os.path.join(root, file), file)
-                
-                if os.path.exists(zip_path):
-                    with open(zip_path, "rb") as f:
-                        st.download_button(
-                            label="📦 打包下载所有文件 (ZIP)",
-                            data=f,
-                            file_name=zip_filename,
-                            mime="application/zip"
-                        )
+                # 运行异步任务
+                asyncio.run(process_files(
+                    uploaded_files, 
+                    encoding_option, 
+                    voice_id, 
+                    rate_str, 
+                    volume_str,
+                    enable_split,
+                    lines_per_file,
+                    output_name_template,
+                    embed_lyrics,
+                    progress_bar,
+                    status_text,
+                    output_dir,
+                    interval_ms,
+                    auto_clean
+                ))
+                st.session_state.results_ready = True
+                st.success("所有任务处理完成！请查看 output 目录。")
             except Exception as e:
-                log_message(f"打包ZIP失败: {e}")
+                st.error(f"处理过程中发生错误: {e}")
+            finally:
+                st.session_state.processing = False
+                st.rerun()
+        
+        # 显示下载按钮（打包下载或单独下载）
+        if st.session_state.get('results_ready', False):
+            output_dir = "output" # 确保 output_dir 可用
+            if os.path.exists(output_dir):
+                st.divider()
+                st.subheader("生成文件列表")
+                
+                # 打包下载
+                import zipfile
+                zip_filename = "output.zip"
+                zip_path = os.path.join(output_dir, zip_filename)
+                
+                # 仅当 zip 不存在时重新创建，或在处理完成后已经创建？
+                # 这里我们在每次显示时检查，如果需要可以重新打包，但最好在 process_files 后打包一次
+                # 为了简单，这里实时检查
+                
+                try:
+                    with zipfile.ZipFile(zip_path, 'w') as zipf:
+                        for root, dirs, files in os.walk(output_dir):
+                            for file in files:
+                                if file != zip_filename:
+                                    zipf.write(os.path.join(root, file), file)
+                    
+                    if os.path.exists(zip_path):
+                        with open(zip_path, "rb") as f:
+                            st.download_button(
+                                label="📦 打包下载所有文件 (ZIP)",
+                                data=f,
+                                file_name=zip_filename,
+                                mime="application/zip"
+                            )
+                except Exception as e:
+                    log_message(f"打包ZIP失败: {e}")
 
-            generated_files = sorted(os.listdir(output_dir))
-            if generated_files:
-                for f in generated_files:
-                    file_path = os.path.join(output_dir, f)
-                    with open(file_path, "rb") as file:
-                        btn = st.download_button(
-                            label=f"下载 {f}",
-                            data=file,
-                            file_name=f,
-                            mime="audio/mpeg" if f.endswith(".mp3") else "text/plain"
-                        )
+                generated_files = sorted([f for f in os.listdir(output_dir) if f != zip_filename])
+                if generated_files:
+                    for f in generated_files:
+                        file_path = os.path.join(output_dir, f)
+                        try:
+                            with open(file_path, "rb") as file:
+                                st.download_button(
+                                    label=f"下载 {f}",
+                                    data=file,
+                                    file_name=f,
+                                    mime="audio/mpeg" if f.endswith(".mp3") else "text/plain",
+                                    key=f"btn_{f}" # 添加唯一 key 避免冲突
+                                )
+                        except Exception as e:
+                            # 忽略无法读取的文件
+                            pass
 
     # 日志显示区域
     st.divider()
